@@ -1,0 +1,56 @@
+name: CI
+
+on:
+    pull_request:
+        branches:
+            - master
+    push:
+        branches:
+            - master
+    release:
+        types:
+            - published
+
+permissions:
+    contents: read
+
+# Travis auto-cancel could not be read (repo settings returned 403). Cancelling
+# an in-progress pull_request run is stated in the PR description.
+concurrency:
+    group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+    cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+    test:
+        name: Test
+        runs-on: ubuntu-latest
+        timeout-minutes: 15
+        steps:
+            - uses: actions/checkout@v4
+            # .travis.yml requests Go 1.21. On Travis job 640016550 (2026-07-10)
+            # and job 639294483 (2026-05-13, master d0e2f7d) that install failed
+            # and `go version` printed go1.25.3, which is what ran `go test`.
+            - uses: actions/setup-go@v5
+              with:
+                  go-version: '1.25.3'
+                  cache: false
+            - name: Show Go version
+              run: go version
+            - name: Clear Go build and module caches
+              run: |
+                  go clean -cache
+                  go clean -modcache
+            - name: Unit tests
+              run: make test-unit
+            - name: Check workspace is clean
+              run: .travis/check_workspace.sh
+
+    ci-status:
+        name: CI Status
+        if: always()
+        needs: [test]
+        runs-on: ubuntu-latest
+        timeout-minutes: 5
+        steps:
+            - if: contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') || contains(needs.*.result, 'skipped')
+              run: exit 1
